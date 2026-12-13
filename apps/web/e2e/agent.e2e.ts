@@ -272,9 +272,22 @@ await gpuFlow(
         source: new BlobSource(output),
       })
       expect((await input.getPrimaryVideoTrack())?.codec).toBe('avc')
-      expect(await input.getPrimaryAudioTrack()).not.toBeNull()
+      const audio = await input.getPrimaryAudioTrack()
+      expect(audio).not.toBeNull()
       expect(Math.abs((await input.computeDuration()) - 8)).toBeLessThan(0.1)
       expect(exported.value.container).toBe('mp4')
+      expect(exported.value.report).toMatchObject({
+        container: 'mp4',
+        durationUs: Math.round((await input.computeDuration()) * 1_000_000),
+        sizeBytes: output.size,
+        video: {
+          codec: 'avc',
+          width: expect.any(Number),
+          height: expect.any(Number),
+          sampledFps: expect.any(Number),
+        },
+        audio: { codec: audio?.codec, sampleRate: audio?.sampleRate },
+      })
       input.dispose()
 
       await movePlayhead(page, 3_000_000)
