@@ -1,9 +1,15 @@
 import { AgentError } from '@trimo/agent'
 import { Schema } from 'effect'
-import { renderedFrame } from '@/editor/playback'
+import {
+  play,
+  playbackStore,
+  playheadUs,
+  renderedFrame,
+  seekPlayback,
+} from '@/editor/playback'
 import { previewCanvas } from '@/editor/preview-surface'
 import type { AgentCommandHandler } from '../dispatch'
-import { scaledFrameSize } from './frame-model'
+import { playheadRestore, scaledFrameSize } from './frame-model'
 
 const FrameParams = Schema.Struct({
   timeUs: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -24,7 +30,27 @@ export const captureFrame: AgentCommandHandler = async (params) => {
   const canvas = previewCanvas.current
   if (!canvas)
     throw new AgentError('preview_unavailable', 'The preview is unavailable')
-  const timeUs = await renderedFrame(decoded.success.timeUs ?? null, 5_000)
+  const request = decoded.success
+  if (request.timeUs === undefined)
+    return captureCanvas(canvas, request, await renderedFrame(null, 5_000))
+  const before = {
+    timeUs: playheadUs(),
+    playing: playbackStore.state.playing,
+  }
+  const frameUs = await renderedFrame(request.timeUs, 5_000)
+  const borrowedUs = playheadUs()
+  return captureCanvas(canvas, request, frameUs).finally(() => {
+    const restore = playheadRestore(before, borrowedUs, playheadUs())
+    if (restore.seekUs !== undefined) seekPlayback(restore.seekUs)
+    if (restore.play) play()
+  })
+}
+
+const captureCanvas = async (
+  canvas: HTMLCanvasElement,
+  request: typeof FrameParams.Type,
+  timeUs: number | null
+) => {
   if (timeUs === null)
     throw new AgentError(
       'preview_unavailable',
@@ -32,11 +58,7 @@ export const captureFrame: AgentCommandHandler = async (params) => {
     )
   await nextPaint()
   await nextPaint()
-  const size = scaledFrameSize(
-    canvas.width,
-    canvas.height,
-    decoded.success.maxSize
-  )
+  const size = scaledFrameSize(canvas.width, canvas.height, request.maxSize)
   const bitmap = await createImageBitmap(canvas, {
     resizeWidth: size.width,
     resizeHeight: size.height,
@@ -54,7 +76,7 @@ export const captureFrame: AgentCommandHandler = async (params) => {
   }
   context.drawImage(bitmap, 0, 0)
   bitmap.close()
-  const mime = decoded.success.format === 'png' ? 'image/png' : 'image/jpeg'
+  const mime = request.format === 'png' ? 'image/png' : 'image/jpeg'
   const blob = await output.convertToBlob({ type: mime, quality: 0.85 })
   return {
     mime,
