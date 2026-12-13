@@ -16,13 +16,17 @@ import { toolError, toolImageSuccess, toolSuccess } from './result.js'
 import { createEditTools } from './tools/edit-tools.js'
 import { createMediaTools } from './tools/media-tools.js'
 import { createOutputTools } from './tools/output-tools.js'
+import {
+  normalizeTimes,
+  withReadableTimeSchema,
+} from './tools/readable-time.js'
 import type { ToolContext, ToolDefinition } from './tools/registry.js'
 import { createRemainingEditTools } from './tools/remaining-edit-tools.js'
 import { createSessionTools } from './tools/session-tools.js'
 import { createTransportTools } from './tools/transport-tools.js'
 
 const instructions =
-  'Call connect first. Times are integer microseconds. After importing, refer to media by assetId. Prefer apply_edits or set_timeline for more than one change: each call is one undo step. Edits return the new revision; pass ifRevision to detect user changes.'
+  'Call connect first. Times accept integer microseconds or expressions such as 2.5s, 48f@24, playhead and cut:1. After importing, refer to media by assetId. Use dryRun with apply_edits or set_timeline to validate a proposal, then resend its commit arguments to apply exactly that proposal.'
 const ResultSchema = Schema.Record(Schema.String, Schema.Unknown)
 
 export const createMcpServer = async (
@@ -39,6 +43,9 @@ export const createMcpServer = async (
     ...createTransportTools(session),
     ...createOutputTools(session),
   ]
+  const dryRunTools = new Set(
+    tools.filter((tool) => declaresDryRun(tool.input)).map((tool) => tool.name)
+  )
   const sourcePaths = new Map<string, string>()
   const server = new Server(
     { name: 'trimo-mcp', version: packageVersion },
@@ -50,7 +57,7 @@ export const createMcpServer = async (
       title: tool.title,
       description: tool.description,
       annotations: tool.annotations ?? toolAnnotations[tool.name] ?? {},
-      inputSchema: jsonSchema(tool.input),
+      inputSchema: jsonSchema(tool.input, true),
       outputSchema: jsonSchema(tool.output ?? ResultSchema),
     })),
   }))
@@ -60,15 +67,6 @@ export const createMcpServer = async (
       throw new McpError(
         ErrorCode.MethodNotFound,
         `Unknown tool: ${params.name}`
-      )
-    const decoded = Schema.decodeUnknownResult(tool.input)(
-      params.arguments ?? {}
-    )
-    if (decoded._tag === 'Failure')
-      return toolError(
-        'bad_request',
-        'Tool arguments did not match the input schema',
-        String(decoded.failure)
       )
     const context: ToolContext = {
       signal: extra.signal,
@@ -85,10 +83,28 @@ export const createMcpServer = async (
           }),
       }),
     }
+    if (params.arguments?.dryRun !== undefined && !dryRunTools.has(tool.name))
+      return toolError(
+        'bad_request',
+        `${tool.name} does not support dryRun`,
+        'Use dryRun with apply_edits or set_timeline'
+      )
     try {
+      const input = await normalizeTimes(
+        params.arguments ?? {},
+        session,
+        extra.signal
+      )
+      const decoded = Schema.decodeUnknownResult(tool.input)(input)
+      if (decoded._tag === 'Failure')
+        return toolError(
+          'bad_request',
+          'Tool arguments did not match the input schema',
+          String(decoded.failure)
+        )
       const result = addSourcePaths(
         tool.name,
-        await tool.run(decoded.success, context),
+        withCommitArguments(await tool.run(decoded.success, context), input),
         sourcePaths
       )
       return tool.name === 'preview_frame'
@@ -117,7 +133,41 @@ export const createMcpServer = async (
   return server
 }
 
-const jsonSchema = (schema: NonNullable<ToolDefinition['input']>) => {
+const withCommitArguments = (
+  result: unknown,
+  input: Readonly<Record<string, unknown>>
+) => {
+  const proposal = Schema.decodeUnknownResult(DryRunResult)(result)
+  if (input.dryRun !== true || proposal._tag === 'Failure') return result
+  return {
+    ...proposal.success,
+    commit: {
+      ...Object.fromEntries(
+        Object.entries(input).filter(([key]) => key !== 'dryRun')
+      ),
+      ifRevision: proposal.success.revision,
+    },
+  }
+}
+
+const DryRunResult = Schema.StructWithRest(
+  Schema.Struct({ dryRun: Schema.Literal(true), revision: Schema.Int }),
+  [Schema.Record(Schema.String, Schema.Unknown)]
+)
+
+const declaresDryRun = (schema: ToolDefinition['input']) => {
+  const properties = Schema.decodeUnknownResult(
+    Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) })
+  )(Schema.toJsonSchemaDocument(schema).schema)
+  return (
+    properties._tag === 'Success' && 'dryRun' in properties.success.properties
+  )
+}
+
+const jsonSchema = (
+  schema: NonNullable<ToolDefinition['input']>,
+  readable = false
+) => {
   const document = Schema.toJsonSchemaDocument(schema)
   const body =
     'type' in document.schema
@@ -125,9 +175,18 @@ const jsonSchema = (schema: NonNullable<ToolDefinition['input']>) => {
       : { type: 'object', properties: {} }
   return {
     ...body,
+    ...(readable &&
+      'properties' in body && {
+        properties: withReadableTimeSchema(body.properties),
+      }),
     ...(Object.keys(document.definitions).length > 0 && {
       $defs: {
-        ...document.definitions,
+        ...Object.fromEntries(
+          Object.entries(document.definitions).map(([key, value]) => [
+            key,
+            readable ? withReadableTimeSchema(value) : value,
+          ])
+        ),
         ...('MediaRef' in document.definitions && {
           MediaRef: Schema.toJsonSchemaDocument(PublicMediaRef).schema,
         }),
