@@ -11,7 +11,7 @@ import {
 import { Spacing } from '@trimo/theme'
 import * as Haptics from 'expo-haptics'
 import { useEffect } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { ScrollView, StyleSheet, View } from 'react-native'
 import { useShallow } from 'zustand/react/shallow'
 import { Button, ButtonText } from '@/components/ui/button'
 import {
@@ -22,9 +22,11 @@ import {
 import { strings } from '@/i18n/strings'
 import { useEditor } from '../editor-store'
 import { useSelectedClip, useTool } from '../tools/tool-context'
+import { CropEdgeSlider } from './crop-edge-slider'
 import { setCropRatio, useCropRatio } from './crop-store'
 import { FramingAction } from './framing-action'
 import {
+  CROP_EDGES,
   CROP_RATIOS,
   type CropRatio,
   cropAspect,
@@ -128,31 +130,31 @@ export function CropPanel() {
     )
   }
   return (
-    <View style={styles.panel}>
-      <ToggleGroup
-        type='single'
-        value={ratio}
-        accessibilityLabel={strings.framing.ratios}
-        onValueChange={(value) => {
-          const next = CROP_RATIOS.find((candidate) => candidate === value)
-          if (next) choose(next)
-        }}
-      >
-        {CROP_RATIOS.map((option) => (
-          <ToggleGroupItem
-            key={option}
-            value={option}
-            accessibilityLabel={
-              option === 'free' ? strings.framing.free : option
-            }
-          >
-            <ToggleGroupItemText>
-              {option === 'free' ? strings.framing.free : option}
-            </ToggleGroupItemText>
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-      <View style={styles.footer}>
+    <ScrollView style={styles.scroll} contentContainerStyle={styles.panel}>
+      <View style={styles.header}>
+        <ToggleGroup
+          type='single'
+          value={ratio}
+          accessibilityLabel={strings.framing.ratios}
+          onValueChange={(value) => {
+            const next = CROP_RATIOS.find((candidate) => candidate === value)
+            if (next) choose(next)
+          }}
+        >
+          {CROP_RATIOS.map((option) => (
+            <ToggleGroupItem
+              key={option}
+              value={option}
+              accessibilityLabel={
+                option === 'free' ? strings.framing.free : option
+              }
+            >
+              <ToggleGroupItemText>
+                {option === 'free' ? strings.framing.free : option}
+              </ToggleGroupItemText>
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
         <Button
           variant='outline'
           size='sm'
@@ -165,7 +167,18 @@ export function CropPanel() {
           <ButtonText>{strings.framing.reset}</ButtonText>
         </Button>
       </View>
-    </View>
+      <View>
+        {CROP_EDGES.map((edge) => (
+          <CropEdgeSlider
+            key={edge}
+            clipId={clip.id}
+            crop={clip.crop}
+            edge={edge}
+            aspect={cropAspect(ratio, source)}
+          />
+        ))}
+      </View>
+    </ScrollView>
   )
 }
 
@@ -183,5 +196,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     paddingBottom: Spacing.md,
   },
-  footer: { flexDirection: 'row' },
+  scroll: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
 })
