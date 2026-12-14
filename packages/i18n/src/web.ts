@@ -15,6 +15,7 @@ import { enWebProjects } from './en-web-projects.ts'
 import { enWebTemplates } from './en-web-templates.ts'
 import { enWebText } from './en-web-text.ts'
 import { enWebTools } from './en-web-tools.ts'
+import { enWebTransfer } from './en-web-transfer.ts'
 import { enWebVisual } from './en-web-visual.ts'
 import { enWeb } from './en-web.ts'
 import { esBrand } from './es-brand.ts'
@@ -34,6 +35,7 @@ import { esWebProjects } from './es-web-projects.ts'
 import { esWebTemplates } from './es-web-templates.ts'
 import { esWebText } from './es-web-text.ts'
 import { esWebTools } from './es-web-tools.ts'
+import { esWebTransfer } from './es-web-transfer.ts'
 import { esWebVisual } from './es-web-visual.ts'
 import { esWeb } from './es-web.ts'
 
@@ -57,6 +59,7 @@ export const en = {
   ...enWebMedia,
   ...enWebArchive,
   ...enWebText,
+  ...enWebTransfer,
   ...enWebTools,
   ...enWebVisual,
 }
@@ -78,6 +81,7 @@ export const es: typeof en = {
   ...esWebMedia,
   ...esWebArchive,
   ...esWebText,
+  ...esWebTransfer,
   ...esWebTools,
   ...esWebVisual,
 }
