@@ -12,7 +12,7 @@ const MIME = 'application/vnd.trimo.project'
 export const openFixtureProject = async (
   device: Device,
   screen: Screen,
-  fixture: 'captions' | 'audio-tracks' | 'rough-cut'
+  fixture: 'captions' | 'audio-tracks' | 'rough-cut' | 'effects'
 ) => {
   const archive = `trimo-e2e-${fixture}.trimo`
   const local = resolve(tmpdir(), archive)
@@ -21,12 +21,18 @@ export const openFixtureProject = async (
     zip([
       entry('manifest.json', `projects/${fixture}/manifest.json`),
       entry('project.json', `projects/${fixture}/project.json`),
-      entry(
-        'media/a.mp4',
-        fixture === 'rough-cut'
-          ? 'media/trimo-e2e-gaps.mp4'
-          : 'media/trimo-e2e-a.mp4'
-      ),
+      ...(fixture === 'effects'
+        ? Array.from({ length: 6 }, (_, index) =>
+            entry(`media/a${index}.mp4`, 'media/trimo-e2e-a.mp4')
+          )
+        : [
+            entry(
+              'media/a.mp4',
+              fixture === 'rough-cut'
+                ? 'media/trimo-e2e-gaps.mp4'
+                : 'media/trimo-e2e-a.mp4'
+            ),
+          ]),
     ])
   )
   adb(device, 'push', local, `/sdcard/Download/${archive}`)
