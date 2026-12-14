@@ -10,7 +10,13 @@ import {
   VideoSample,
   VideoSampleSource,
 } from 'mediabunny'
-import { epochMs, type PreviewActivity, previewBusy } from './activity.ts'
+import {
+  epochMs,
+  type PreviewActivity,
+  previewBusy,
+  previewNeedsDecoder,
+  proxyDecodeDelayMs,
+} from './activity.ts'
 import { proxySurface } from './proxy-surface.ts'
 import { TrackDecoder } from './track-decoder.ts'
 
@@ -20,6 +26,7 @@ const PROXY_CODEC = 'avc1.42e02a'
 const PROXY_BITRATE = 3_000_000
 const IN_FLIGHT = 3
 const DECODE_QUEUE = 8
+const PREVIEW_RETRY_MS = 25
 
 const createProxy = async (assetId: string, blob: Blob) => {
   const input = new Input({
@@ -140,7 +147,7 @@ async function* decodeFrames(track: InputVideoTrack) {
   if (!config) throw new Error('Proxy source has no decodable video')
   const packets = new EncodedPacketSink(track)
   const frames: VideoFrame[] = []
-  const state: { failure: unknown; flushed: boolean } = {
+  const status: { failure: unknown; flushed: boolean } = {
     failure: undefined,
     flushed: false,
   }
@@ -150,15 +157,16 @@ async function* decodeFrames(track: InputVideoTrack) {
       frames.push(frame)
     },
     onError: (error) => {
-      state.failure = error
+      status.failure = error
     },
     onWake: () => {},
   })
   await decoder.configure(config)
   try {
     let packet = await packets.getFirstPacket()
-    while (packet || frames.length > 0 || !state.flushed) {
-      if (state.failure) throw state.failure
+    let lastDecodeAtMs = Number.NEGATIVE_INFINITY
+    while (packet || frames.length > 0 || !status.flushed) {
+      if (status.failure) throw status.failure
       const frame = frames.shift()
       if (frame) {
         yield new VideoSample(frame, { rotation: track.rotation })
@@ -167,14 +175,24 @@ async function* decodeFrames(track: InputVideoTrack) {
       if (!packet) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the last frames only leave the decoder on flush.
         await decoder.flush()
-        state.flushed = true
+        status.flushed = true
         continue
       }
-      if (decoder.decodeQueueSize >= decodeQueueLimit()) {
+      const nowMs = epochMs()
+      const delay = previewNeedsDecoder(state.previews, nowMs)
+        ? proxyDecodeDelayMs(lastDecodeAtMs, nowMs)
+        : 0
+      const queueLimit = previewBusy(state.previews, nowMs) ? 1 : DECODE_QUEUE
+      if (delay > 0 || decoder.decodeQueueSize >= queueLimit) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the queue is the decoder's backpressure.
-        await decoder.waitForQueue(decodeQueueLimit())
+        await (delay > 0
+          ? new Promise((resolve) =>
+              setTimeout(resolve, Math.min(delay, PREVIEW_RETRY_MS))
+            )
+          : decoder.waitForQueue(queueLimit))
         continue
       }
+      lastDecodeAtMs = nowMs
       decoder.decode(packet)
       // oxlint-disable-next-line eslint/no-await-in-loop -- the current demux packet identifies the next one.
       packet = await packets.getNextPacket(packet)
@@ -189,9 +207,6 @@ const state: { previews: PreviewActivity[] } = { previews: [] }
 
 const inFlightLimit = () =>
   previewBusy(state.previews, epochMs()) ? 1 : IN_FLIGHT
-
-const decodeQueueLimit = () =>
-  previewBusy(state.previews, epochMs()) ? 1 : DECODE_QUEUE
 
 self.addEventListener(
   'message',

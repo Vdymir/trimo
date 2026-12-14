@@ -30,6 +30,20 @@ export const sourceTimeAt = (cut: PlannedCut, timeUs: number) =>
   )
 
 type FrameTiming = { timestamp: number; duration: number | null }
+const KEYFRAME_LEAD_US = 250_000
+
+export const firstFrameIndexFrom = (
+  frames: readonly FrameTiming[],
+  inUs: number
+) =>
+  frames.findIndex(
+    (frame, index) =>
+      frame.timestamp >= inUs ||
+      inUs <
+        (frame.duration === null
+          ? (frames[index + 1]?.timestamp ?? frame.timestamp)
+          : frame.timestamp + frame.duration)
+  )
 
 export const frameIndexAt = (
   frames: readonly FrameTiming[],
@@ -50,7 +64,7 @@ export const frameCovers = (
     ? timeUs < next.timestamp
     : timeUs < frame.timestamp + (frame.duration ?? 0)
 
-const SEEK_AHEAD_US = 500_000
+export const SEEK_AHEAD_US = 500_000
 
 export type DecodePlan = { index: number; sourceUs: number; next: number }
 
@@ -81,6 +95,13 @@ export const needsSeek = (buffered: Buffered, targetUs: number) =>
   targetUs < buffered.startUs ||
   targetUs >
     Math.max(buffered.endUs, buffered.seekTargetUs ?? 0) + SEEK_AHEAD_US
+
+export const keyframeSkipsDecode = (
+  keyframeUs: number,
+  submittedThroughUs: number,
+  targetUs: number
+) =>
+  keyframeUs - submittedThroughUs >= KEYFRAME_LEAD_US && keyframeUs <= targetUs
 
 export const pickStream = (
   streams: readonly (Buffered & { source: unknown; usedAt: number })[],

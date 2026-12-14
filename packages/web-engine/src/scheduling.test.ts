@@ -2,14 +2,62 @@ import { expect, test } from 'bun:test'
 import {
   createPlan,
   cutIndexAt,
+  firstFrameIndexFrom,
   frameCovers,
   frameIndexAt,
+  keyframeSkipsDecode,
   needsSeek,
   pickStream,
   planAt,
   planCuts,
   sourceTimeAt,
 } from './scheduling.ts'
+
+test('catching up requires a useful time advance even when a keyframe has a distant file offset', () => {
+  const keyframe = {
+    sequenceNumber: 9_000_000,
+    microsecondTimestamp: 1_000_000,
+  }
+  expect(
+    keyframeSkipsDecode(keyframe.microsecondTimestamp, 966_667, 1_800_000)
+  ).toBe(false)
+  expect(
+    keyframeSkipsDecode(keyframe.microsecondTimestamp, 700_000, 900_000)
+  ).toBe(false)
+  expect(
+    keyframeSkipsDecode(keyframe.microsecondTimestamp, 700_000, 1_800_000)
+  ).toBe(true)
+})
+
+test('a cut starts on the decoded frame that covers its in-point', () => {
+  const prefetched = [
+    { timestamp: 0, duration: 33_333 },
+    { timestamp: 166_667, duration: 33_333 },
+    { timestamp: 633_333, duration: 33_333 },
+  ]
+  expect(firstFrameIndexFrom(prefetched, 700_000)).toBe(-1)
+  const next = (timestamp: number) => [
+    ...prefetched,
+    { timestamp, duration: 33_333 },
+    { timestamp: timestamp + 33_333, duration: 33_333 },
+  ]
+  expect(firstFrameIndexFrom(next(700_000), 700_000)).toBe(3)
+  expect(firstFrameIndexFrom(next(700_000), 710_000)).toBe(3)
+  expect(firstFrameIndexFrom(next(700_000), 733_332)).toBe(3)
+  expect(firstFrameIndexFrom(next(733_333), 700_000)).toBe(3)
+})
+
+test('an in-point inside the last decoded frame uses that frame', () => {
+  expect(
+    firstFrameIndexFrom(
+      [
+        { timestamp: 7_933_333, duration: 33_333 },
+        { timestamp: 7_966_667, duration: 33_333 },
+      ],
+      7_970_000
+    )
+  ).toBe(1)
+})
 
 const cuts = planCuts([
   {

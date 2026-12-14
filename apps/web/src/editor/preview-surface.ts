@@ -5,10 +5,15 @@ import { strings } from '@/i18n/strings'
 import { mediaStore } from '@/media/media-store'
 import { mediaLoading, previewSources } from '@/media/preview-sources'
 import { reportError } from '@/nexo/nexo'
-import { editorStore, liveProject } from './editor-store'
+import { edit, editorStore, liveProject } from './editor-store'
 import { showUncropped } from './framing/crop-box-math'
 import { croppingClipId } from './framing/crop-store'
-import { attachEngine, playhead, setPlaybackRange } from './playback'
+import {
+  attachEngine,
+  playbackStore,
+  playhead,
+  setPlaybackRange,
+} from './playback'
 import { stabilizationStore } from './stabilize/stabilize-store'
 import { toolStore } from './tools/tool-store'
 
@@ -123,7 +128,9 @@ export const mountPreview = (host: HTMLElement) => {
       Object.assign(window, {
         trimoEngine: engine,
         trimoEditorStore: editorStore,
+        trimoEdit: edit,
         trimoPlayhead: playhead,
+        trimoPlayback: playbackStore,
       })
   })
 

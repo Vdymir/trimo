@@ -4,6 +4,8 @@ Importing 4K clips starts three kinds of background work at once: the copy to OP
 
 - **Main thread**: every `requestAnimationFrame` interval, and long tasks.
 - **Preview**: the interval between frames the engine submits, when the editor plays from the moment the clips land on the timeline.
+- `preview.duringPlayback` measures from Play to the earlier of playback ending or all proxies finishing. It includes the gaps at both ends of that window. `preview.untilProxied` also counts redraws when a proxy arrives after playback has ended.
+- `--trimmed` starts each clip at 700 ms and checks the source timestamps submitted during playback. `--sustained` plays five consecutive copies of the same six clips and checks that at least one proxy finishes while the transport is still playing. The bench reports how many proxies finish during playback and when the first one finishes.
 - `--idle` imports without playing. `--trace` writes a Chrome trace to `node_modules/.import-bench/import-trace.json`.
 - `--playback` then rewinds and plays the finished proxies for 10 s and reports the main thread, the preview and any preview stall over 100 ms in that window. With `--trace`, the trace covers only that window (`playback-trace.json`).
 
@@ -40,7 +42,7 @@ These runs closed each decoded source frame after its readback. The final code c
 ## Design
 
 - **Pipelined proxy frames.** `proxySurface` serializes submissions but no longer waits for a frame's readback before taking the next one, and `proxy.worker.ts` keeps up to three frames in flight (one per readback buffer), handing them to the encoder in order.
-- **Playback first.** `createEngine` registers its transport and a shared last-seek time with `watchPreview`. The proxy worker reads both from shared memory before each frame and keeps one frame in flight while the preview plays or for 500 ms after a seek, which is the old pace: proxies still progress during playback, but never compete harder than before.
+- **Playback first.** The proxy worker keeps one frame in flight while the preview plays or for 500 ms after a seek. When the visible preview needs the decoder, the proxy worker spaces its decode requests by at least 125 ms. The next request becomes eligible at that deadline, so sustained playback leaves time for proxies to finish.
 
 ## Preview before proxies
 
@@ -92,6 +94,53 @@ In a trace of the proxy case, the GPU process main thread was 40 % busy. Most of
 - **`prefer-hardware` for originals.** The preview already asks for it. This Chrome has no hardware H.264 decoder with ANGLE Vulkan, so it falls back to software.
 - **A lower preview frame rate for clips without a proxy.** P-frames still have to be decoded, so drawing fewer frames doesn't relieve the `Media` thread. Skipping drawing altogether didn't change the main thread (table above).
 - **Proxy for the clip under the playhead first.** The queue already follows import order, which is the playback order in this bench, so it can't show a gain here. It still matters after a seek to a later clip. Proxy files are written through `createWritable`, which only becomes readable on close, so a partial proxy would need chunked files.
+
+## Playback under a two-core CPU quota
+
+```sh
+cd apps/web
+TRIMO_CHROMIUM_PATH=/opt/google/chrome/chrome systemd-run --user --scope -q -p AllowedCPUs=4-7 -p CPUQuota=200% bun bench/import.ts --headed
+```
+
+The scope confines Chrome and the bench to four efficiency cores and two cores' worth of CPU time. It leaves the GPU unrestricted. Chrome 159 on this Linux machine decoded H.264 in software. In the baseline trace, its hardware encode attempt also fell back to OpenH264.
+
+In the baseline trace, video decode jobs occupied 66 s of the 81 s import on the renderer's Media thread. The second proxy's decoder request queue never exceeded one, so the existing playback throttle was active. Across the run, bin and timeline thumbnails requested 36 video decodes against roughly 1,500 proxy requests. As the preview fell behind, its decoder reset 89 times, often seeking back to the same keyframe. The main thread still averaged 60.3 fps.
+
+Proxy decoding uses the 125 ms pacing interval while the visible preview plays or scrubs video above 1080p, or needs a missing or late frame from a smaller video or video matte. The preview signals lateness once the playhead is more than 50 ms or one frame duration past the decoded frame, whichever is larger. A hidden tab releases decoder priority and keeps the usual playback throttle. Idle proxies keep the existing queue and pipeline.
+
+During continuous playback, the preview holds its current picture until a frame at or after the next clip's in-point is available. A stream running behind keeps decoding until a later keyframe can advance the submitted source timestamp by at least 250 ms. Explicit seeks and playback startup still wait for the requested frame.
+
+The before runs use `49310058` with the same playback instrumentation. The initial after runs use the decoder priority behavior in `967683c2`. The shared host was also running an emulator. The numbers cover active playback, including the gaps at the start and end.
+
+| Run | Preview fps | p95 interval (ms) | Longest interval (ms) | Proxies ready (s) |
+| --- | ---: | ---: | ---: | ---: |
+| CPU quota, before | 1.6 | 545.5 | 29,328.4 | 83.3 |
+| CPU quota, after | 14.6 | 164.2 | 469.6 | 103.6 |
+| CPU quota, after | 29.9 | 48.4 | 105.0 | 78.3 |
+| CPU quota, after | 28.8 | 54.8 | 282.6 | 79.6 |
+| Uncapped, before | 1.2 | 466.5 | 40,072.5 | 83.7 |
+| Uncapped, after | 20.1 | 97.8 | 396.8 | 85.1 |
+| Uncapped, after | 28.7 | 51.7 | 354.2 | 81.3 |
+| Uncapped, after | 29.5 | 50.3 | 124.7 | 81.2 |
+
+The longest active-playback gap stayed below 500 ms in all six after runs. Two of the three CPU-quota runs delivered at least 28.8 fps from the 30 fps sources. Proxy completion ranged from 78.3 to 103.6 s under the quota.
+
+With the same CPU quota, `bun run bench:editor --headed` opened the project in 141 ms, started playback in 128 ms and settled its slowest scrub in 56 ms. The budgets are 500, 150 and 100 ms, respectively.
+
+### Trim boundaries and proxy progress
+
+The review of `967683c2` reproduced 29.2 fps, a 218 ms longest gap and all proxies ready in 82 s under the quota. With a 700 ms in-point and a one-second GOP, it found 64 frames submitted before the in-point across five cuts. It also found zero proxies after 193 s of replaying the untrimmed timeline.
+
+The bench's `--trimmed --sustained` run uses 30 clips that reference the same six media files. It measures completed proxies during one continuous play, including the first proxy's completion time.
+
+| CPU-quota run | Preview fps | p95 interval | Longest interval | Proxies ready | Proxies during Play |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Standard import, paced decode | 29.7 | 48.8 ms | 108.5 ms | 70.2 s | 1 of 6, first at 31.2 s |
+| Trimmed sustained import, paced decode | 29.5 | 46.8 ms | 1,279.4 ms | 80.3 s | 6 of 6, first at 31.2 s |
+
+The trimmed run submitted 2,338 frames across all six source clips and zero frames before 700 ms. Its longest gap between submitted frames was 537 ms. The longer value in the table includes the initial wait for a trimmed frame after Play.
+
+The editor benchmark with paced decoding measured 134 ms to open, 136 ms to play after a click and 58 ms for its slowest scrub under the same quota.
 
 ## Steady playback
 
