@@ -7,6 +7,7 @@ import { enHome } from './en-home.ts'
 import { enRecorder } from './en-recorder.ts'
 import { enTemplates } from './en-templates.ts'
 import { enText } from './en-text.ts'
+import { enTransfer } from './en-transfer.ts'
 import { enVisual } from './en-visual.ts'
 
 export const en = {
@@ -36,6 +37,7 @@ export const en = {
     fromNewerVersion:
       'This project was made with a newer version of Trimo. Update the app to import it.',
   },
+  ...enTransfer,
   relativeDate: {
     justNow: 'Just now',
     minutesAgo: (minutes: number) => `${minutes} min ago`,

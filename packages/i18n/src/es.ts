@@ -8,6 +8,7 @@ import { esHome } from './es-home.ts'
 import { esRecorder } from './es-recorder.ts'
 import { esTemplates } from './es-templates.ts'
 import { esText } from './es-text.ts'
+import { esTransfer } from './es-transfer.ts'
 import { esVisual } from './es-visual.ts'
 
 export const es: Strings = {
@@ -37,6 +38,7 @@ export const es: Strings = {
     fromNewerVersion:
       'Este proyecto se creó con una versión más reciente de Trimo. Actualiza la app para importarlo.',
   },
+  ...esTransfer,
   relativeDate: {
     justNow: 'Justo ahora',
     minutesAgo: (minutes) => `Hace ${minutes} min`,
