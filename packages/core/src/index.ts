@@ -336,6 +336,7 @@ export {
   restyleCaptions,
   splitCaptions,
 } from './captions.ts'
+export { MAX_SUBTITLE_BYTES, parseSubtitles } from './subtitle-file.ts'
 export {
   CANVAS_RATIOS,
   type CanvasRatio,
