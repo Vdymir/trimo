@@ -14,5 +14,6 @@ export const esWebVisual: WebVisualStrings = {
       'Enlace copiado. Cualquiera con Trimo puede añadir este filtro.',
     importPresetLink: 'Añadir desde un enlace',
     presetLink: 'Enlace del filtro',
+    filterBrowser: 'Categorías de filtros',
   },
 }

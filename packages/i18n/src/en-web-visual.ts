@@ -11,6 +11,7 @@ export const enWebVisual = {
     presetLinkCopied: 'Link copied. Anyone with Trimo can add this filter.',
     importPresetLink: 'Add from a link',
     presetLink: 'Filter link',
+    filterBrowser: 'Filter categories',
   },
 }
 
