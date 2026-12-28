@@ -1,16 +1,12 @@
 import {
   CAPTION_LAYOUT_IDS,
-  CAPTION_STYLE_IDS,
-  type CaptionStyle,
-  captionStyleOf,
   captionSources,
   isCaption,
   removeCaptions,
-  restyleCaptions,
 } from '@trimo/core'
 import { Spacing } from '@trimo/theme'
 import { useEffect } from 'react'
-import { Text, View } from 'react-native'
+import { ScrollView, Text, View } from 'react-native'
 import { Button, ButtonIcon, ButtonText } from '@/components/ui/button'
 import {
   ToggleGroup,
@@ -23,6 +19,7 @@ import { ProgressTrack } from '../progress-track'
 import { useTool, useToolState } from '../tools/tool-context'
 import { useTranscript } from '../transcript/transcript-store'
 import { CAPTION_LINES_TOOL } from './caption-lines-panel'
+import { CaptionHighlightRow, CaptionStylePicker } from './caption-style-picker'
 import {
   cancelCaptions,
   captionProgress,
@@ -41,17 +38,20 @@ export function CaptionsPanel() {
     void loadSpeechLocales()
   }, [])
   return (
-    <View style={styles.panel}>
+    <ScrollView contentContainerStyle={styles.panel}>
       <View style={styles.row}>
         <LanguageMenu />
         <EditLinesButton />
         <RemoveCaptionsButton />
       </View>
-      <LayoutPicker />
-      <StylePicker />
+      <View style={styles.split}>
+        <LayoutPicker />
+        <ImportButton />
+      </View>
       <GenerateRow />
-      <ImportRow />
-    </View>
+      <CaptionStylePicker />
+      <CaptionHighlightRow />
+    </ScrollView>
   )
 }
 
@@ -124,39 +124,6 @@ function LayoutPicker() {
   )
 }
 
-function StylePicker() {
-  const { edit } = useTool()
-  const applied = useToolState((state) => captionStyleOf(state.project))
-  const chosen = useCaptions((state) => state.style)
-  const choose = (style: CaptionStyle) => {
-    chooseCaptions({ style, placement: null })
-    edit((project) => restyleCaptions(project, style))
-  }
-  return (
-    <ToggleGroup
-      type='single'
-      value={applied ?? chosen}
-      accessibilityLabel={strings.captions.style}
-      onValueChange={(value) => {
-        const style = CAPTION_STYLE_IDS.find((id) => id === value)
-        if (style) choose(style)
-      }}
-    >
-      {CAPTION_STYLE_IDS.map((style) => (
-        <ToggleGroupItem
-          key={style}
-          value={style}
-          accessibilityLabel={strings.captions.styles[style]}
-        >
-          <ToggleGroupItemText>
-            {strings.captions.styles[style]}
-          </ToggleGroupItemText>
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
-  )
-}
-
 function GenerateRow() {
   const { edit } = useTool()
   const running = useCaptions((state) => state.running)
@@ -188,12 +155,14 @@ function GenerateRow() {
   )
 }
 
-function ImportRow() {
+function ImportButton() {
   const { edit, pause } = useTool()
   const running = useCaptions((state) => state.running)
   return (
     <Button
       variant='outline'
+      size='sm'
+      accessibilityLabel={strings.captions.importFile}
       disabled={running}
       onPress={async () => {
         await pause()
@@ -201,7 +170,7 @@ function ImportRow() {
       }}
     >
       <ButtonIcon name={IMPORT} />
-      <ButtonText>{strings.captions.importFile}</ButtonText>
+      <ButtonText>{strings.captions.importShort}</ButtonText>
     </Button>
   )
 }
@@ -248,6 +217,12 @@ const useStyles = createStyles((colors) => ({
     alignItems: 'center',
     gap: Spacing.sm,
     minHeight: 44,
+  },
+  split: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
   },
   note: { color: colors.mutedForeground, fontSize: 13 },
   progress: { flex: 1, gap: Spacing.xs },
